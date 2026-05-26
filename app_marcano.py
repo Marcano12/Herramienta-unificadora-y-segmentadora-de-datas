@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 import io
 import os
+import zipfile
 
 # --- CONFIGURACIÓN DE LA PÁGINA ---
 st.set_page_config(
@@ -11,7 +12,7 @@ st.set_page_config(
 )
 
 st.title("📊 Suite de Datos")
-st.caption("Marcano Industries v10.0 • Pro Edition")
+st.caption("Marcano Industries v10.5 • Web Pro Edition")
 
 # --- SISTEMA NATIVO DE PESTAÑAS ---
 tab_extractor, tab_unificador = st.tabs(["✂️ Extractor / Segmentador", "🔗 Unificador de Datos"])
@@ -22,99 +23,145 @@ tab_extractor, tab_unificador = st.tabs(["✂️ Extractor / Segmentador", "🔗
 with tab_extractor:
     st.header("Extractor de Datos")
     
-    # PASO 1: Carga de archivo
     archivo_matriz = st.file_uploader("PASO 1: Selecciona la matriz Excel", type=["xlsx", "xls"], key="extractor_file")
     
     if archivo_matriz:
         try:
-            # Leer el archivo una sola vez en memoria
             xls = pd.ExcelFile(archivo_matriz)
             lista_hojas = xls.sheet_names
-            
-            # PASO 2: Selección múltiple de hojas
             hojas_sel = st.multiselect("PASO 2: Selecciona las Hojas a picar", lista_hojas, default=lista_hojas)
             
             if hojas_sel:
-                # Cargar las hojas seleccionadas en un diccionario de DataFrames
                 dict_dfs = {hoja: pd.read_excel(archivo_matriz, sheet_name=hoja) for hoja in hojas_sel}
-                
-                # PASO 3: Selección de columna (usando la primera hoja seleccionada como referencia)
                 columnas_disponibles = list(dict_dfs[hojas_sel[0]].columns)
                 col_filtro = st.selectbox("PASO 3: Columna a filtrar (Ej. 'Estado')", [""] + columnas_disponibles)
                 
                 if col_filtro:
-                    # Obtener valores únicos de esa columna en todas las hojas seleccionadas
                     valores_unicos = set()
                     for hoja in hojas_sel:
                         df_temp = dict_dfs[hoja]
                         if col_filtro in df_temp.columns:
                             valores_unicos.update(df_temp[col_filtro].dropna().unique().astype(str).tolist())
                     
-                    # Selección múltiple de valores reales
                     valores_sel = st.multiselect("Selecciona los valores exactos a extraer:", sorted(list(valores_unicos)))
-                    
-                    # PASO 4: Auditoría de duplicados
                     auditar_duplicados = st.checkbox("Eliminar filas clonadas y crear pestaña de Reporte")
-                    
-                    # PASO 5: Prefijo de nombre
                     prefijo_nombre = st.text_input("PASO 5: Prefijo opcional para el nombre del archivo", placeholder="Ej. Reporte_Operativo")
                     
-                    # PROCESAMIENTO Y DESCARGA
                     if valores_sel:
-                        st.subheader("Resultados listos")
+                        st.subheader("Opciones de Descarga")
                         
-                        # Definir nombre sugerido para la descarga
-                        val_etiqueta = valores_sel[0] if len(valores_sel) == 1 else f"{valores_sel[0]}_y_mas"
-                        nombre_final = f"{prefijo_nombre} {val_etiqueta}.xlsx" if prefijo_nombre else f"{os.path.splitext(archivo_matriz.name)[0]} {val_etiqueta}.xlsx"
+                        # --- LA MAGIA DEL ZIP ---
+                        modo_descarga = "Un solo archivo consolidado"
+                        if len(valores_sel) > 1:
+                            modo_descarga = st.radio("Has seleccionado varios valores. ¿Cómo deseas descargarlos?", 
+                                                     ["Un solo archivo consolidado", "Archivos separados (Carpeta ZIP)"])
                         
-                        # Filtrar y preparar la data en un buffer de memoria RAM
-                        buffer_excel = io.BytesIO()
-                        hojas_limpias = {}
-                        todos_duplicados = []
-                        resumen_duplicados = []
-                        
-                        for hoja in hojas_sel:
-                            df_temp = dict_dfs[hoja]
-                            if col_filtro in df_temp.columns:
-                                resultado = df_temp[df_temp[col_filtro].astype(str).isin(valores_sel)]
-                                if not resultado.empty:
-                                    if auditar_duplicados:
-                                        dupes = resultado[resultado.duplicated(keep='first')].copy()
-                                        if not dupes.empty:
-                                            dupes.insert(0, 'Hoja_Origen', hoja)
-                                            todos_duplicados.append(dupes)
-                                            resumen_duplicados.append({'Hoja Analizada': hoja, 'Duplicados Borrados': len(dupes)})
-                                        hojas_limpias[hoja] = resultado.drop_duplicates(keep='first')
-                                    else:
-                                        hojas_limpias[hoja] = resultado
-                        
-                        if hojas_limpias:
-                            with pd.ExcelWriter(buffer_excel, engine='xlsxwriter') as writer:
-                                for hoja, df_l in hojas_limpias.items():
-                                    df_l.to_excel(writer, index=False, sheet_name=str(hoja)[:31])
-                                    # Formato corporativo básico automatizado
-                                    workbook = writer.book
-                                    worksheet = writer.sheets[str(hoja)[:31]]
-                                    fmt_head = workbook.add_format({'bold': True, 'font_color': 'white', 'bg_color': '#003b73', 'border': 1})
-                                    for col_num, value in enumerate(df_l.columns.values):
-                                        worksheet.write(0, col_num, value, fmt_head)
-                                
-                                if auditar_duplicados and todos_duplicados:
-                                    sheet_audit = 'Resultados_Duplicados'
-                                    df_todos_dupes = pd.concat(todos_duplicados, ignore_index=True)
-                                    df_resumen = pd.DataFrame(resumen_duplicados)
-                                    df_resumen.to_excel(writer, index=False, sheet_name=sheet_audit, startrow=1, startcol=0)
-                                    df_todos_dupes.to_excel(writer, index=False, sheet_name=sheet_audit, startrow=len(df_resumen)+4, startcol=0)
+                        if modo_descarga == "Un solo archivo consolidado":
+                            val_etiqueta = valores_sel[0] if len(valores_sel) == 1 else "Consolidado"
+                            nombre_final = f"{prefijo_nombre} {val_etiqueta}.xlsx" if prefijo_nombre else f"{os.path.splitext(archivo_matriz.name)[0]} {val_etiqueta}.xlsx"
                             
-                            # Botón de descarga web nativo
-                            st.download_button(
-                                label="💾 DESCARGAR EXCEL SEGMENTADO",
-                                data=buffer_excel.getvalue(),
-                                file_name=nombre_final,
-                                mime="application/vnd.ms-excel"
-                            )
+                            buffer_excel = io.BytesIO()
+                            hojas_limpias = {}
+                            todos_duplicados = []
+                            resumen_duplicados = []
+                            
+                            for hoja in hojas_sel:
+                                df_temp = dict_dfs[hoja]
+                                if col_filtro in df_temp.columns:
+                                    resultado = df_temp[df_temp[col_filtro].astype(str).isin(valores_sel)]
+                                    if not resultado.empty:
+                                        if auditar_duplicados:
+                                            dupes = resultado[resultado.duplicated(keep='first')].copy()
+                                            if not dupes.empty:
+                                                dupes.insert(0, 'Hoja_Origen', hoja)
+                                                todos_duplicados.append(dupes)
+                                                resumen_duplicados.append({'Hoja Analizada': hoja, 'Duplicados Borrados': len(dupes)})
+                                            hojas_limpias[hoja] = resultado.drop_duplicates(keep='first')
+                                        else:
+                                            hojas_limpias[hoja] = resultado
+                            
+                            if hojas_limpias:
+                                with pd.ExcelWriter(buffer_excel, engine='xlsxwriter') as writer:
+                                    for hoja, df_l in hojas_limpias.items():
+                                        df_l.to_excel(writer, index=False, sheet_name=str(hoja)[:31])
+                                        workbook = writer.book
+                                        worksheet = writer.sheets[str(hoja)[:31]]
+                                        fmt_head = workbook.add_format({'bold': True, 'font_color': 'white', 'bg_color': '#003b73', 'border': 1})
+                                        for col_num, value in enumerate(df_l.columns.values):
+                                            worksheet.write(0, col_num, value, fmt_head)
+                                    
+                                    if auditar_duplicados and todos_duplicados:
+                                        sheet_audit = 'Resultados_Duplicados'
+                                        df_todos_dupes = pd.concat(todos_duplicados, ignore_index=True)
+                                        df_resumen = pd.DataFrame(resumen_duplicados)
+                                        df_resumen.to_excel(writer, index=False, sheet_name=sheet_audit, startrow=1, startcol=0)
+                                        df_todos_dupes.to_excel(writer, index=False, sheet_name=sheet_audit, startrow=len(df_resumen)+4, startcol=0)
+                                
+                                st.download_button(label="💾 DESCARGAR EXCEL CONSOLIDADO", data=buffer_excel.getvalue(), file_name=nombre_final, mime="application/vnd.ms-excel")
+                            else:
+                                st.info("No se encontraron registros.")
+
                         else:
-                            st.info("No se encontraron registros coincidentes.")
+                            # --- GENERADOR DE CARPETA ZIP ---
+                            zip_buffer = io.BytesIO()
+                            archivos_generados = 0
+                            
+                            with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
+                                for val in valores_sel:
+                                    val_buffer = io.BytesIO()
+                                    hojas_limpias = {}
+                                    todos_duplicados = []
+                                    resumen_duplicados = []
+                                    
+                                    for hoja in hojas_sel:
+                                        df_temp = dict_dfs[hoja]
+                                        if col_filtro in df_temp.columns:
+                                            # Buscamos SOLO el valor específico
+                                            resultado = df_temp[df_temp[col_filtro].astype(str) == val]
+                                            if not resultado.empty:
+                                                if auditar_duplicados:
+                                                    dupes = resultado[resultado.duplicated(keep='first')].copy()
+                                                    if not dupes.empty:
+                                                        dupes.insert(0, 'Hoja_Origen', hoja)
+                                                        todos_duplicados.append(dupes)
+                                                        resumen_duplicados.append({'Hoja Analizada': hoja, 'Duplicados Borrados': len(dupes)})
+                                                    hojas_limpias[hoja] = resultado.drop_duplicates(keep='first')
+                                                else:
+                                                    hojas_limpias[hoja] = resultado
+                                    
+                                    if hojas_limpias:
+                                        with pd.ExcelWriter(val_buffer, engine='xlsxwriter') as writer:
+                                            for hoja, df_l in hojas_limpias.items():
+                                                df_l.to_excel(writer, index=False, sheet_name=str(hoja)[:31])
+                                                workbook = writer.book
+                                                worksheet = writer.sheets[str(hoja)[:31]]
+                                                fmt_head = workbook.add_format({'bold': True, 'font_color': 'white', 'bg_color': '#003b73', 'border': 1})
+                                                for col_num, value in enumerate(df_l.columns.values):
+                                                    worksheet.write(0, col_num, value, fmt_head)
+                                            
+                                            if auditar_duplicados and todos_duplicados:
+                                                sheet_audit = 'Resultados_Duplicados'
+                                                df_todos_dupes = pd.concat(todos_duplicados, ignore_index=True)
+                                                df_resumen = pd.DataFrame(resumen_duplicados)
+                                                df_resumen.to_excel(writer, index=False, sheet_name=sheet_audit, startrow=1, startcol=0)
+                                                df_todos_dupes.to_excel(writer, index=False, sheet_name=sheet_audit, startrow=len(df_resumen)+4, startcol=0)
+                                        
+                                        nombre_limpio = str(val).replace("/", "-").replace("\\", "-").replace(":", "")
+                                        nombre_archivo = f"{prefijo_nombre} {nombre_limpio}.xlsx" if prefijo_nombre else f"{os.path.splitext(archivo_matriz.name)[0]} {nombre_limpio}.xlsx"
+                                        
+                                        zip_file.writestr(nombre_archivo, val_buffer.getvalue())
+                                        archivos_generados += 1
+                                        
+                            if archivos_generados > 0:
+                                st.success(f"¡Listo! Se prepararon {archivos_generados} archivos individuales.")
+                                st.download_button(
+                                    label="📦 DESCARGAR CARPETA ZIP",
+                                    data=zip_buffer.getvalue(),
+                                    file_name=f"{prefijo_nombre or 'Segmentados'}_Archivos.zip",
+                                    mime="application/zip"
+                                )
+                            else:
+                                st.info("No se encontraron registros coincidentes.")
         except Exception as e:
             st.error(f"Error al procesar el archivo: {e}")
 
@@ -130,7 +177,6 @@ with tab_unificador:
     if archivos_multiples:
         st.success(f"{len(archivos_multiples)} archivos listos para procesamiento.")
         
-        # Escaneo inteligente del primer archivo para ofrecer filtros visuales
         try:
             df_muestra = pd.read_excel(archivos_multiples[0], nrows=0)
             columnas_uni = list(df_muestra.columns)
@@ -140,7 +186,6 @@ with tab_unificador:
             
             valores_filtro_uni = []
             if col_filtro_uni:
-                # Escaneo rápido de valores únicos en todos los archivos cargados
                 unicos_uni = set()
                 for f in archivos_multiples:
                     try:
@@ -186,16 +231,23 @@ with tab_unificador:
                                 df_final = df_final.drop_duplicates(subset=cols_evaluar, keep='first')
                             
                             df_final.to_excel(writer, index=False, sheet_name=str(hoja)[:31])
+                            
+                            # Formato
+                            workbook = writer.book
+                            worksheet = writer.sheets[str(hoja)[:31]]
+                            fmt_head = workbook.add_format({'bold': True, 'font_color': 'white', 'bg_color': '#0056b3', 'border': 1})
+                            for col_num, value in enumerate(df_final.columns.values):
+                                worksheet.write(0, col_num, value, fmt_head)
                     
                     st.success("¡Unificación Procesada con Éxito!")
                     st.download_button(
                         label="💾 DESCARGAR ARCHIVO MAESTRO UNIFICADO",
                         data=buffer_uni.getvalue(),
-                        file_name=f"{nombre_uni}.xlsx" if 'nombre_uni' in locals() else f"{nombre_maestro}.xlsx",
+                        file_name=f"{nombre_maestro}.xlsx",
                         mime="application/vnd.ms-excel"
                     )
                 else:
-                    st.error("No se generaron datos. Verifica los filtros seleccionados.")
+                    st.error("No se generaron datos. Verifica los filtros.")
         except Exception as e:
             st.error(f"Error en el módulo unificador: {e}")
 
