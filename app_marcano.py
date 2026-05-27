@@ -4,7 +4,7 @@ import io
 import os
 import zipfile
 import difflib
-import gc  # Librería nativa para limpiar la memoria RAM
+import gc
 
 # --- CONFIGURACIÓN DE LA PÁGINA ---
 st.set_page_config(
@@ -17,7 +17,7 @@ st.set_page_config(
 # BOTÓN DE AYUDA / MANUAL DE USO INTERACTIVO
 # ==========================================
 st.title("📊 Suite de Datos")
-st.caption("Marcano Industries v12.5 • Ultimate Enterprise Edition")
+st.caption("Marcano Industries v12.6 • Ultimate Enterprise Edition")
 
 with st.expander("📖 ¿NUEVO AQUÍ? - MANUAL DE USO RÁPIDO (Haz clic para expandir)", expanded=False):
     st.markdown("""
@@ -55,6 +55,11 @@ with tab_extractor:
             
             if hojas_sel:
                 dict_dfs = {hoja: pd.read_excel(archivo_matriz, sheet_name=hoja) for hoja in hojas_sel}
+                
+                # ESCUDO ANTI-COLUMNAS DUPLICADAS PARA EL EXTRACTOR
+                for hoja in dict_dfs:
+                    dict_dfs[hoja] = dict_dfs[hoja].loc[:, ~dict_dfs[hoja].columns.duplicated(keep='first')]
+
                 columnas_disponibles = list(dict_dfs[hojas_sel[0]].columns)
                 col_filtro = st.selectbox("PASO 3: Columna a filtrar (Ej. 'Estado')", [""] + columnas_disponibles)
                 
@@ -191,23 +196,16 @@ with tab_unificador:
     st.header("Unificador de Múltiples Archivos")
     st.write("Consolida datos estandarizando columnas y detectando encabezados de forma inteligente.")
     
-    # --- PANEL DE INTELIGENCIA DE LIMPIEZA ---
     with st.expander("⚙️ CONFIGURACIÓN DE ESCANEO Y HOMOLOGACIÓN", expanded=True):
-        
         st.markdown("##### 1. Detección Inteligente de Fila por Palabras Clave")
-        st.write("El sistema leerá cada archivo y buscará de forma independiente la primera fila que contenga alguna de estas palabras para considerarla el inicio de la tabla:")
-        
         palabras_clave_raw = st.text_input(
             "Palabras de anclaje (separadas por comas):", 
             value="ESTADO, MUNICIPIO, PARROQUIA, COMUNA, BRIGADA, VALIDALORES, BRIGADISTAS"
         )
-        # Procesar palabras clave del usuario
         lista_keywords = [kw.strip().upper() for kw in palabras_clave_raw.split(",") if kw.strip()]
         
         st.markdown("---")
         st.markdown("##### 2. Diccionario de Columnas Manual")
-        st.write("Fuerza la traducción de columnas con nombres totalmente distintos:")
-        
         df_diccionario_base = pd.DataFrame([
             {"Columna Mal Escrita": "VALIDADORES", "Columna Deseada": "BRIGADISTAS"},
             {"Columna Mal Escrita": "MCPIO", "Columna Deseada": "MUNICIPIO"},
@@ -218,9 +216,8 @@ with tab_unificador:
         st.markdown("---")
         st.markdown("##### 3. Corrección Ortográfica Automática")
         usar_fuzzy = st.toggle("🤖 Activar Inteligencia de Similitud (Fuzzy Matching al 90%)")
-        
         if usar_fuzzy:
-            st.warning("⚠️ **ADVERTENCIA:** El sistema unirá columnas automáticamente si su nombre es idéntico en un 90% (Ej: `MUNICIPIO` y `MINICIPIO`). Úsalo con precaución.")
+            st.warning("⚠️ **ADVERTENCIA:** El sistema unirá columnas automáticamente si su nombre es idéntico en un 90%. Úsalo con precaución.")
 
     st.markdown("---")
     
@@ -236,7 +233,6 @@ with tab_unificador:
             progress_bar = st.progress(0)
             hojas_consolidadas = {}
             
-            # Armar diccionario
             dict_maestro = {}
             for index, row in df_dic.iterrows():
                 col_mala = str(row["Columna Mal Escrita"]).strip().upper()
@@ -249,14 +245,12 @@ with tab_unificador:
             for idx, f in enumerate(archivos_multiples):
                 progress_bar.progress((idx + 1) / len(archivos_multiples))
                 try:
-                    # --- ALGORITMO DE DETECCIÓN DINÁMICA POR ARCHIVO ---
                     excel_completo = pd.read_excel(f, sheet_name=None, header=None)
                     
                     for nombre_hoja, df_raw in excel_completo.items():
                         if df_raw.empty:
                             continue
                         
-                        # Buscar en qué fila se encuentra alguna de nuestras palabras clave
                         fila_encabezado_detectada = 0
                         for r_idx, row in df_raw.iterrows():
                             valores_fila_limpios = [str(cell).strip().upper() for cell in row.dropna()]
@@ -268,19 +262,15 @@ with tab_unificador:
                         df.columns = df.iloc[0].astype(str).str.strip().str.upper() 
                         df = df.iloc[1:] 
                         
-                        # Aspiradora de celdas vacías
                         df.dropna(how='all', inplace=True)
                         df.dropna(axis=1, how='all', inplace=True)
                         
                         if not df.empty:
-                            # Filtro a prueba de balas contra columnas fantasma (UNNAMED)
                             columnas_validas = [col for col in df.columns if not str(col).startswith('UNNAMED') and str(col) != 'NAN']
                             df = df[columnas_validas]
                             
-                            # Aplicar Diccionario manual
                             df.rename(columns=dict_maestro, inplace=True)
                             
-                            # Aplicar Fuzzy Matching si está encendido
                             if usar_fuzzy:
                                 nuevas_cols = {}
                                 for col in df.columns:
@@ -302,8 +292,6 @@ with tab_unificador:
                                 hojas_consolidadas[nombre_hoja] = []
                             hojas_consolidadas[nombre_hoja].append(df)
                             
-                    # === MAGIA DE LA MEMORIA ===
-                    # Destruimos el archivo de la RAM inmediatamente después de procesarlo
                     del excel_completo 
                     gc.collect() 
                     
@@ -315,13 +303,17 @@ with tab_unificador:
                 with pd.ExcelWriter(buffer_uni, engine='xlsxwriter') as writer:
                     for hoja, lista_dfs in hojas_consolidadas.items():
                         df_final = pd.concat(lista_dfs, ignore_index=True)
+                        
+                        # --- EL ESCUDO ANTI-CRASH PARA EL DROP DUPLICATES ---
+                        # Eliminamos las columnas repetidas para que Pandas pueda procesar matemáticamente
+                        df_final = df_final.loc[:, ~df_final.columns.duplicated(keep='first')]
+                        
                         if depurar_consolidado:
                             cols_evaluar = df_final.columns.difference(['Archivo_Origen'])
                             df_final = df_final.drop_duplicates(subset=cols_evaluar, keep='first')
                         
                         df_final.to_excel(writer, index=False, sheet_name=str(hoja)[:31])
                         
-                        # Formato Corporativo
                         workbook = writer.book
                         worksheet = writer.sheets[str(hoja)[:31]]
                         fmt_head = workbook.add_format({'bold': True, 'font_color': 'white', 'bg_color': '#0056b3', 'border': 1})
