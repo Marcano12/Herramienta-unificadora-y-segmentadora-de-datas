@@ -3,6 +3,7 @@ import pandas as pd
 import io
 import os
 import zipfile
+import difflib
 
 # --- CONFIGURACIÓN DE LA PÁGINA ---
 st.set_page_config(
@@ -11,8 +12,28 @@ st.set_page_config(
     layout="centered"
 )
 
+# ==========================================
+# BOTÓN DE AYUDA / MANUAL DE USO INTERACTIVO
+# ==========================================
 st.title("📊 Suite de Datos")
-st.caption("Marcano Industries v10.5 • Web Pro Edition")
+st.caption("Marcano Industries v12.0 • Ultimate Enterprise Edition")
+
+with st.expander("📖 ¿NUEVO AQUÍ? - MANUAL DE USO RÁPIDO (Haz clic para expandir)", expanded=False):
+    st.markdown("""
+    ### ✂️ 1. Módulo Extractor / Segmentador
+    **¿Para qué sirve?** Sirve para agarrar un Excel gigantesco (ej. una matriz nacional) y "picarla" en archivos más pequeños basados en una columna (como el Estado o Municipio).
+    * **Cómo usarlo:** Carga el Excel, selecciona qué hojas quieres analizar, elige la columna por la cual vas a filtrar (ej: *ESTADO*) y marca los valores exactos que quieres sacar (ej: *TÁCHIRA, TRUJILLO*).
+    * **Descarga:** Si seleccionas un solo valor, te dará un Excel limpio. Si seleccionas varios, el sistema te ofrecerá descargarlos en una **Carpeta ZIP** con los archivos perfectamente separados por nombre.
+
+    ### 🔗 2. Módulo Unificador de Datos (Smart ETL)
+    **¿Para qué sirve?** Sirve para lo contrario: agarrar decenas de Excels diferentes que te enviaron de varias regiones y unirlos todos en una sola gran Base de Datos Maestra.
+    * **Cómo usarlo:** 1. **Palabras Clave:** Escribe las palabras que identifican dónde empieza tu tabla real (el sistema ignorará logos o títulos institucionales arriba de ellas).
+        2. **Diccionario:** Si una región llamó a una columna de forma distinta (ej: *VALIDADORES* en vez de *BRIGADISTAS*), escríbelo en la tabla de homologación para que el sistema pegue los datos en la misma columna y no te genere huecos.
+        3. **Fuzzy Matching:** Actívalo si quieres que la IA perdone errores ortográficos (ej: une *MNCPIO* con *MUNICIPIO* de forma automática).
+    * **Procesamiento:** Arrastra TODOS los archivos juntos al final y presiona el botón de consolidar.
+    """)
+
+st.divider()
 
 # --- SISTEMA NATIVO DE PESTAÑAS ---
 tab_extractor, tab_unificador = st.tabs(["✂️ Extractor / Segmentador", "🔗 Unificador de Datos"])
@@ -50,7 +71,6 @@ with tab_extractor:
                     if valores_sel:
                         st.subheader("Opciones de Descarga")
                         
-                        # --- LA MAGIA DEL ZIP ---
                         modo_descarga = "Un solo archivo consolidado"
                         if len(valores_sel) > 1:
                             modo_descarga = st.radio("Has seleccionado varios valores. ¿Cómo deseas descargarlos?", 
@@ -102,7 +122,6 @@ with tab_extractor:
                                 st.info("No se encontraron registros.")
 
                         else:
-                            # --- GENERADOR DE CARPETA ZIP ---
                             zip_buffer = io.BytesIO()
                             archivos_generados = 0
                             
@@ -116,7 +135,6 @@ with tab_extractor:
                                     for hoja in hojas_sel:
                                         df_temp = dict_dfs[hoja]
                                         if col_filtro in df_temp.columns:
-                                            # Buscamos SOLO el valor específico
                                             resultado = df_temp[df_temp[col_filtro].astype(str) == val]
                                             if not resultado.empty:
                                                 if auditar_duplicados:
@@ -166,91 +184,154 @@ with tab_extractor:
             st.error(f"Error al procesar el archivo: {e}")
 
 # ==========================================
-# MÓDULO 2: UNIFICADOR DE DATOS
+# MÓDULO 2: UNIFICADOR DE DATOS (AUTO-ETL)
 # ==========================================
 with tab_unificador:
     st.header("Unificador de Múltiples Archivos")
-    st.write("Carga múltiples archivos de Excel para consolidarlos en uno solo manteniendo la separación por hojas.")
+    st.write("Consolida datos estandarizando columnas y detectando encabezados de forma inteligente.")
     
-    archivos_multiples = st.file_uploader("PASO 1: Selecciona uno o varios archivos Excel", type=["xlsx", "xls"], accept_multiple_files=True, key="unifier_files")
+    # --- PANEL DE INTELIGENCIA DE LIMPIEZA ---
+    with st.expander("⚙️ CONFIGURACIÓN DE ESCANEO Y HOMOLOGACIÓN", expanded=True):
+        
+        st.markdown("##### 1. Detección Inteligente de Fila por Palabras Clave")
+        st.write("El sistema leerá cada archivo y buscará de forma independiente la primera fila que contenga alguna de estas palabras para considerarla el inicio de la tabla:")
+        
+        palabras_clave_raw = st.text_input(
+            "Palabras de anclaje (separadas por comas):", 
+            value="ESTADO, MUNICIPIO, PARROQUIA, COMUNA, BRIGADA, VALIDALORES, BRIGADISTAS"
+        )
+        # Procesar palabras clave del usuario
+        lista_keywords = [kw.strip().upper() for kw in palabras_clave_raw.split(",") if kw.strip()]
+        
+        st.markdown("---")
+        st.markdown("##### 2. Diccionario de Columnas Manual")
+        st.write("Fuerza la traducción de columnas con nombres totalmente distintos:")
+        
+        df_diccionario_base = pd.DataFrame([
+            {"Columna Mal Escrita": "VALIDADORES", "Columna Deseada": "BRIGADISTAS"},
+            {"Columna Mal Escrita": "MCPIO", "Columna Deseada": "MUNICIPIO"},
+            {"Columna Mal Escrita": "BRIGADA INTEGRAL", "Columna Deseada": "BRIGADISTAS"}
+        ])
+        df_dic = st.data_editor(df_diccionario_base, num_rows="dynamic", use_container_width=True)
+        
+        st.markdown("---")
+        st.markdown("##### 3. Corrección Ortográfica Automática")
+        usar_fuzzy = st.toggle("🤖 Activar Inteligencia de Similitud (Fuzzy Matching al 90%)")
+        
+        if usar_fuzzy:
+            st.warning("⚠️ **ADVERTENCIA:** El sistema unirá columnas automáticamente si su nombre es idéntico en un 90% (Ej: `MUNICIPIO` y `MINICIPIO`). Úsalo con precaución.")
+
+    st.markdown("---")
+    
+    archivos_multiples = st.file_uploader("PASO FINAL: Selecciona los archivos Excel a consolidar", type=["xlsx", "xls"], accept_multiple_files=True, key="unifier_files")
     
     if archivos_multiples:
         st.success(f"{len(archivos_multiples)} archivos listos para procesamiento.")
         
-        try:
-            df_muestra = pd.read_excel(archivos_multiples[0], nrows=0)
-            columnas_uni = list(df_muestra.columns)
+        depurar_consolidado = st.checkbox("Eliminar todas las filas duplicadas exactas en el archivo final")
+        nombre_maestro = st.text_input("Nombre para el archivo unificado:", value="Data_Consolidada_Nacional")
+        
+        if st.button("🔗 AUTOMATIZAR, UNIFICAR Y PREPARAR DESCARGA"):
+            progress_bar = st.progress(0)
+            hojas_consolidadas = {}
             
-            st.subheader("Configuración del Consolidado")
-            col_filtro_uni = st.selectbox("Filtrar al unificar por columna (Opcional):", [""] + columnas_uni)
+            # Armar diccionario
+            dict_maestro = {}
+            for index, row in df_dic.iterrows():
+                col_mala = str(row["Columna Mal Escrita"]).strip().upper()
+                col_buena = str(row["Columna Deseada"]).strip().upper()
+                if col_mala and col_mala != "NAN" and col_buena and col_buena != "NAN":
+                    dict_maestro[col_mala] = col_buena
             
-            valores_filtro_uni = []
-            if col_filtro_uni:
-                unicos_uni = set()
-                for f in archivos_multiples:
-                    try:
-                        dfs_temp = pd.read_excel(f, sheet_name=None, usecols=[col_filtro_uni])
-                        for sheet, df in dfs_temp.items():
-                            if col_filtro_uni in df.columns:
-                                unicos_uni.update(df[col_filtro_uni].dropna().unique().astype(str).tolist())
-                    except: pass
-                valores_filtro_uni = st.multiselect("Conservar únicamente estos valores:", sorted(list(unicos_uni)))
-            
-            depurar_consolidado = st.checkbox("Eliminar todas las filas duplicadas exactas en el archivo final")
-            nombre_maestro = st.text_input("Nombre para el archivo unificado:", value="Data_Consolidada_Nacional")
-            
-            if st.button("🔗 CONSOLIDAR Y PREPARAR DESCARGA"):
-                progress_bar = st.progress(0)
-                hojas_consolidadas = {}
-                
-                for idx, f in enumerate(archivos_multiples):
-                    progress_bar.progress((idx + 1) / len(archivos_multiples))
-                    try:
-                        dfs_temp = pd.read_excel(f, sheet_name=None)
-                        for nombre_hoja, df in dfs_temp.items():
-                            if not df.empty:
-                                if col_filtro_uni and valores_filtro_uni:
-                                    if col_filtro_uni in df.columns:
-                                        df = df[df[col_filtro_uni].astype(str).isin(valores_filtro_uni)]
-                                    else: continue
-                                if df.empty: continue
-                                
-                                df.insert(0, 'Archivo_Origen', f.name)
-                                if nombre_hoja not in hojas_consolidadas:
-                                    hojas_consolidadas[nombre_hoja] = []
-                                hojas_consolidadas[nombre_hoja].append(df)
-                    except: pass
-                
-                if hojas_consolidadas:
-                    buffer_uni = io.BytesIO()
-                    with pd.ExcelWriter(buffer_uni, engine='xlsxwriter') as writer:
-                        for hoja, lista_dfs in hojas_consolidadas.items():
-                            df_final = pd.concat(lista_dfs, ignore_index=True)
-                            if depurar_consolidado:
-                                cols_evaluar = df_final.columns.difference(['Archivo_Origen'])
-                                df_final = df_final.drop_duplicates(subset=cols_evaluar, keep='first')
-                            
-                            df_final.to_excel(writer, index=False, sheet_name=str(hoja)[:31])
-                            
-                            # Formato
-                            workbook = writer.book
-                            worksheet = writer.sheets[str(hoja)[:31]]
-                            fmt_head = workbook.add_format({'bold': True, 'font_color': 'white', 'bg_color': '#0056b3', 'border': 1})
-                            for col_num, value in enumerate(df_final.columns.values):
-                                worksheet.write(0, col_num, value, fmt_head)
+            todas_las_columnas_limpias = []
+
+            for idx, f in enumerate(archivos_multiples):
+                progress_bar.progress((idx + 1) / len(archivos_multiples))
+                try:
+                    # --- ALGORITMO DE DETECCIÓN DINÁMICA POR ARCHIVO ---
+                    # Primero leemos sin encabezado (header=None) para mapear el archivo real
+                    excel_completo = pd.read_excel(f, sheet_name=None, header=None)
                     
-                    st.success("¡Unificación Procesada con Éxito!")
-                    st.download_button(
-                        label="💾 DESCARGAR ARCHIVO MAESTRO UNIFICADO",
-                        data=buffer_uni.getvalue(),
-                        file_name=f"{nombre_maestro}.xlsx",
-                        mime="application/vnd.ms-excel"
-                    )
-                else:
-                    st.error("No se generaron datos. Verifica los filtros.")
-        except Exception as e:
-            st.error(f"Error en el módulo unificador: {e}")
+                    for nombre_hoja, df_raw in excel_completo.items():
+                        if df_raw.empty:
+                            continue
+                        
+                        # Buscar en qué fila se encuentra alguna de nuestras palabras clave
+                        fila_encabezado_detectada = 0
+                        for r_idx, row in df_raw.iterrows():
+                            valores_fila_limpios = [str(cell).strip().upper() for cell in row.dropna()]
+                            if any(kw in valores_fila_limpios for kw in lista_keywords):
+                                fila_encabezado_detectada = r_idx
+                                break
+                        
+                        # Re-bananar el DataFrame usando la fila detectada como el Header real
+                        df = df_raw.iloc[fila_encabezado_detectada:].copy()
+                        df.columns = df.iloc[0].astype(str).str.strip().str.upper() # Asignar títulos
+                        df = df.iloc[1:] # Quedarse solo con la data de abajo
+                        
+                        # Aspiradora de celdas vacías
+                        df.dropna(how='all', inplace=True)
+                        df.dropna(axis=1, how='all', inplace=True)
+                        
+                        if not df.empty:
+                            # Quitar columnas sin nombre (fantasmas de Excel)
+                            df = df.loc[:, ~df.columns.str.contains('^UNNAMED:')]
+                            
+                            # Aplicar Diccionario manual
+                            df.rename(columns=dict_maestro, inplace=True)
+                            
+                            # Aplicar Fuzzy Matching si está encendido
+                            if usar_fuzzy:
+                                nuevas_cols = {}
+                                for col in df.columns:
+                                    if col not in todas_las_columnas_limpias:
+                                        match = difflib.get_close_matches(col, todas_las_columnas_limpias, n=1, cutoff=0.90)
+                                        if match:
+                                            nuevas_cols[col] = match[0]
+                                        else:
+                                            todas_las_columnas_limpias.append(col)
+                                if nuevas_cols:
+                                    df.rename(columns=nuevas_cols, inplace=True)
+                            else:
+                                for col in df.columns:
+                                    if col not in todas_las_columnas_limpias:
+                                        todas_las_columnas_limpias.append(col)
+
+                            df.insert(0, 'Archivo_Origen', f.name)
+                            if nombre_hoja not in hojas_consolidadas:
+                                hojas_consolidadas[nombre_hoja] = []
+                            hojas_consolidadas[nombre_hoja].append(df)
+                except Exception as e:
+                    st.error(f"Error procesando '{f.name}': {e}")
+            
+            if hojas_consolidadas:
+                buffer_uni = io.BytesIO()
+                with pd.ExcelWriter(buffer_uni, engine='xlsxwriter') as writer:
+                    for hoja, lista_dfs in hojas_consolidadas.items():
+                        df_final = pd.concat(lista_dfs, ignore_index=True)
+                        if depurar_consolidado:
+                            cols_evaluar = df_final.columns.difference(['Archivo_Origen'])
+                            df_final = df_final.drop_duplicates(subset=cols_evaluar, keep='first')
+                        
+                        df_final.to_excel(writer, index=False, sheet_name=str(hoja)[:31])
+                        
+                        # Formato Corporativo
+                        workbook = writer.book
+                        worksheet = writer.sheets[str(hoja)[:31]]
+                        fmt_head = workbook.add_format({'bold': True, 'font_color': 'white', 'bg_color': '#0056b3', 'border': 1})
+                        for col_num, value in enumerate(df_final.columns.values):
+                            worksheet.write(0, col_num, value, fmt_head)
+                
+                st.success("¡Suite de Inteligencia ETL Procesada con Éxito!")
+                st.download_button(
+                    label="💾 DESCARGAR ARCHIVO MAESTRO UNIFICADO",
+                    data=buffer_uni.getvalue(),
+                    file_name=f"{nombre_maestro}.xlsx",
+                    mime="application/vnd.ms-excel"
+                )
+            else:
+                st.error("No se generaron datos. Verifica tus archivos o tus palabras clave de anclaje.")
 
 # --- PIE DE PÁGINA CORPORATIVO ---
 st.divider()
-st.centered = st.markdown("<center style='color: gray; font-size: 0.8em;'>© Derechos reservados para Marcano Industries</center>", unsafe_allow_html=True)
+st.markdown("<center style='color: gray; font-size: 0.8em;'>© Derechos reservados para Marcano Industries</center>", unsafe_allow_html=True)
