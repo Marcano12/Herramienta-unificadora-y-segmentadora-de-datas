@@ -4,6 +4,7 @@ import io
 import os
 import zipfile
 import difflib
+import gc  # Librería nativa para limpiar la memoria RAM
 
 # --- CONFIGURACIÓN DE LA PÁGINA ---
 st.set_page_config(
@@ -16,7 +17,7 @@ st.set_page_config(
 # BOTÓN DE AYUDA / MANUAL DE USO INTERACTIVO
 # ==========================================
 st.title("📊 Suite de Datos")
-st.caption("Marcano Industries v12.0 • Ultimate Enterprise Edition")
+st.caption("Marcano Industries v12.5 • Ultimate Enterprise Edition")
 
 with st.expander("📖 ¿NUEVO AQUÍ? - MANUAL DE USO RÁPIDO (Haz clic para expandir)", expanded=False):
     st.markdown("""
@@ -26,7 +27,7 @@ with st.expander("📖 ¿NUEVO AQUÍ? - MANUAL DE USO RÁPIDO (Haz clic para exp
     * **Descarga:** Si seleccionas un solo valor, te dará un Excel limpio. Si seleccionas varios, el sistema te ofrecerá descargarlos en una **Carpeta ZIP** con los archivos perfectamente separados por nombre.
 
     ### 🔗 2. Módulo Unificador de Datos (Smart ETL)
-    **¿Para qué sirve?** Sirve para lo contrario: agarrar decenas de Excels diferentes que te enviaron de varias regiones y unirlos todos en una sola gran Base de Datos Maestra.
+    **¿Para qué sirve?** Sirve para agarrar decenas de Excels diferentes que te enviaron de varias regiones y unirlos todos en una sola gran Base de Datos Maestra.
     * **Cómo usarlo:** 1. **Palabras Clave:** Escribe las palabras que identifican dónde empieza tu tabla real (el sistema ignorará logos o títulos institucionales arriba de ellas).
         2. **Diccionario:** Si una región llamó a una columna de forma distinta (ej: *VALIDADORES* en vez de *BRIGADISTAS*), escríbelo en la tabla de homologación para que el sistema pegue los datos en la misma columna y no te genere huecos.
         3. **Fuzzy Matching:** Actívalo si quieres que la IA perdone errores ortográficos (ej: une *MNCPIO* con *MUNICIPIO* de forma automática).
@@ -249,7 +250,6 @@ with tab_unificador:
                 progress_bar.progress((idx + 1) / len(archivos_multiples))
                 try:
                     # --- ALGORITMO DE DETECCIÓN DINÁMICA POR ARCHIVO ---
-                    # Primero leemos sin encabezado (header=None) para mapear el archivo real
                     excel_completo = pd.read_excel(f, sheet_name=None, header=None)
                     
                     for nombre_hoja, df_raw in excel_completo.items():
@@ -264,18 +264,18 @@ with tab_unificador:
                                 fila_encabezado_detectada = r_idx
                                 break
                         
-                        # Re-bananar el DataFrame usando la fila detectada como el Header real
                         df = df_raw.iloc[fila_encabezado_detectada:].copy()
-                        df.columns = df.iloc[0].astype(str).str.strip().str.upper() # Asignar títulos
-                        df = df.iloc[1:] # Quedarse solo con la data de abajo
+                        df.columns = df.iloc[0].astype(str).str.strip().str.upper() 
+                        df = df.iloc[1:] 
                         
                         # Aspiradora de celdas vacías
                         df.dropna(how='all', inplace=True)
                         df.dropna(axis=1, how='all', inplace=True)
                         
                         if not df.empty:
-                            # Quitar columnas sin nombre (fantasmas de Excel)
-                            df = df.loc[:, ~df.columns.str.contains('^UNNAMED:')]
+                            # Filtro a prueba de balas contra columnas fantasma (UNNAMED)
+                            columnas_validas = [col for col in df.columns if not str(col).startswith('UNNAMED') and str(col) != 'NAN']
+                            df = df[columnas_validas]
                             
                             # Aplicar Diccionario manual
                             df.rename(columns=dict_maestro, inplace=True)
@@ -301,6 +301,12 @@ with tab_unificador:
                             if nombre_hoja not in hojas_consolidadas:
                                 hojas_consolidadas[nombre_hoja] = []
                             hojas_consolidadas[nombre_hoja].append(df)
+                            
+                    # === MAGIA DE LA MEMORIA ===
+                    # Destruimos el archivo de la RAM inmediatamente después de procesarlo
+                    del excel_completo 
+                    gc.collect() 
+                    
                 except Exception as e:
                     st.error(f"Error procesando '{f.name}': {e}")
             
